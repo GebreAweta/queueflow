@@ -257,3 +257,14 @@ Requires `user.is_platform_admin == True` (`403 PLATFORM_ADMIN_REQUIRED` otherwi
 | --- | --- | --- |
 | `WS /api/v1/ws/branch/{branch_id}?token=<jwt>` | Query param `token` **or** `qf_access_token` cookie; requires active org membership (or platform admin) | Subscribes to `org:{org_id}:branch:{branch_id}`. Sends `CONNECTED` on open, `heartbeat` every 30s of inactivity, responds `pong` to `"ping"`. Close codes: `4401` Unauthorized, `4403` Forbidden, `4404` Branch not found. |
 | `WS /api/v1/ws/display/{display_token}` | Active, unrevoked opaque `DisplayToken` | Subscribes to `display:branch:{branch_id}`. Sends initial `DISPLAY_SNAPSHOT` (zero PII) immediately on connect, then forwards real-time updates + 30s `heartbeat`. Close code: `4404` Invalid/revoked token. |
+
+## Added Endpoints (End-to-End Hardening)
+
+- `POST /api/v1/public/appointments/{public_token}/cancel` — Customer self-service cancellation using opaque appointment token.
+- `GET /api/v1/dashboard/analytics/export` — CSV export of daily appointments, walk-ins, and completions (`ANALYTICS_READ`).
+- `GET /api/v1/staff/{staff_id}/schedule` — Read weekly staff schedule (`STAFF_READ`).
+- `DELETE /api/v1/schedule-exceptions/{exception_id}` — Remove a schedule exception (`STAFF_MANAGE`).
+- `POST /api/v1/telegram/link` — Link a verified Telegram chat ID to a customer (`CUSTOMER_MANAGE`).
+- `POST /api/v1/telegram/webhook` — Official Telegram Bot API webhook verified by `X-Telegram-Bot-Api-Secret-Token` supporting `/start <org_id>:<customer_id>`.
+- `PATCH /api/v1/admin/businesses/{org_id}/status` — Platform admin organization suspend/activate with audit record.
+- `GET /api/v1/admin/invoices` & `POST /api/v1/admin/invoices/{invoice_id}/confirm` — Platform admin invoice review and explicit payment confirmation with audit record.

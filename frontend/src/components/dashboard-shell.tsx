@@ -27,9 +27,11 @@ import {
   Tv,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { setActiveOrgId } from "@/lib/api";
 import { useSession } from "@/lib/use-session";
 import { useLocale, useTheme } from "./providers";
 import { t, type TranslationKey } from "@/lib/i18n";
+import { useQueryClient } from "@tanstack/react-query";
 
 const NAV_ITEMS: Array<{ href: string; key: TranslationKey; icon: React.ComponentType<{ className?: string }> }> = [
   { href: "/dashboard", key: "dashboard", icon: LayoutDashboard },
@@ -58,6 +60,7 @@ export function DashboardShell({
 }) {
   const pathname = usePathname();
   const router = useRouter();
+  const qc = useQueryClient();
   const { user, isLoading, logout } = useSession();
   const { locale, setLocale } = useLocale();
   const { dark, toggleDark } = useTheme();
@@ -128,9 +131,24 @@ export function DashboardShell({
           <p className="truncate text-xs font-medium uppercase tracking-wider text-slate-400">
             {mode === "admin" ? "Platform Admin" : mode === "staff" ? "Staff Workspace" : "Organization"}
           </p>
-          <p className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">
-            {user.active_organization?.name || user.full_name}
-          </p>
+          {user.organizations && user.organizations.length > 1 ? (
+            <select
+              value={user.active_organization?.id || ""}
+              onChange={(e) => {
+                setActiveOrgId(e.target.value);
+                qc.invalidateQueries();
+              }}
+              className="mt-1 w-full rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-semibold dark:border-slate-700 dark:bg-slate-950"
+            >
+              {user.organizations.map((org) => (
+                <option key={org.id} value={org.id}>{org.name}</option>
+              ))}
+            </select>
+          ) : (
+            <p className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">
+              {user.active_organization?.name || user.full_name}
+            </p>
+          )}
           <p className="text-xs text-slate-500">
             {user.role || "MEMBER"} &middot; {user.active_organization?.default_currency || "ETB"}
           </p>

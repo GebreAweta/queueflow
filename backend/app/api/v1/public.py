@@ -15,6 +15,7 @@ from app.models.base import AppointmentStatus, NotificationChannel, QueueTicketS
 from app.models.operations import Branch, Service, ServiceCounter, StaffProfile
 from app.models.scheduling import Appointment, DisplayToken, Queue, QueueTicket
 from app.notifications.service import enqueue_notification, make_idempotency_key
+from app.services.audit import record_audit_log
 from app.services.queue_engine import (
     build_public_display_snapshot,
     estimate_wait_minutes,
@@ -212,6 +213,45 @@ def create_public_appointment(
 
 class PublicCancelRequest(BaseModel):
     reason: str = Field(default="Cancelled by customer", max_length=255)
+
+
+class ContactInquiryRequest(BaseModel):
+    name: str = Field(min_length=2, max_length=150)
+    email: EmailStr
+    organization: str | None = Field(default=None, max_length=150)
+    phone: str | None = Field(default=None, max_length=40)
+    message: str = Field(min_length=5, max_length=2000)
+
+
+@router.post("/contact", status_code=201)
+@limiter.limit(settings.rate_limit_public_booking)
+def submit_contact_inquiry(
+    request: Request,
+    payload: ContactInquiryRequest,
+    db: Session = Depends(get_db),
+) -> dict:
+    ref = f"INQ-{uuid.uuid4().hex[:8].upper()}"
+    record_audit_log(
+        db,
+        organization_id=None,
+        actor_id=None,
+        action="CONTACT_INQUIRY",
+        resource_type="inquiry",
+        resource_id=ref,
+        ip_address=request.client.host if request.client else None,
+        user_agent=request.headers.get("user-agent"),
+        details={
+            "name": payload.name.strip(),
+            "organization": (payload.organization or "").strip(),
+            "message_preview": payload.message.strip()[:500],
+            "has_phone": bool(payload.phone),
+        },
+    )
+    db.commit()
+    return {
+        "reference": ref,
+        "message": "Your inquiry has been received and logged. Our team will follow up shortly.",
+    }
 
 
 @router.get("/appointments/{public_token}")

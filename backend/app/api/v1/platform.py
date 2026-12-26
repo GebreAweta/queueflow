@@ -16,7 +16,7 @@ from app.core.exceptions import ForbiddenError, NotFoundError
 from app.core.utils import get_zoneinfo
 from app.models.auth import Organization, User
 from app.models.base import NotificationChannel, SubscriptionPlan
-from app.models.operations import Customer
+from app.models.operations import Branch, Customer
 from app.models.platform import (
     AuditLog,
     BillingInvoice,
@@ -42,6 +42,16 @@ from app.services.redis_client import get_redis
 router = APIRouter(tags=["platform"])
 
 
+def _verify_branch_ownership(db: Session, org_id: uuid.UUID, branch_id: uuid.UUID | None) -> None:
+    if not branch_id:
+        return
+    exists = db.execute(
+        select(Branch.id).where(Branch.id == branch_id, Branch.organization_id == org_id)
+    ).scalar_one_or_none()
+    if not exists:
+        raise NotFoundError("Branch not found in this organization.")
+
+
 # --- Dashboard & Analytics ---
 @router.get("/dashboard/overview")
 def dashboard_overview(
@@ -50,6 +60,7 @@ def dashboard_overview(
     ctx: AuthContext = Depends(require_permission(Permission.APPOINTMENT_READ)),
     db: Session = Depends(get_db),
 ) -> dict:
+    _verify_branch_ownership(db, ctx.org_id, branch_id)
     tz_name = ctx.organization.default_timezone if ctx.organization else "Africa/Addis_Ababa"
     return get_dashboard_overview(
         db,
@@ -68,6 +79,7 @@ def dashboard_analytics(
     ctx: AuthContext = Depends(require_permission(Permission.ANALYTICS_READ)),
     db: Session = Depends(get_db),
 ) -> dict:
+    _verify_branch_ownership(db, ctx.org_id, branch_id)
     tz_name = ctx.organization.default_timezone if ctx.organization else "Africa/Addis_Ababa"
     today = datetime.now(timezone.utc).astimezone(get_zoneinfo(tz_name)).date()
     e_date = end_date or today
@@ -90,6 +102,7 @@ def export_analytics_csv(
     ctx: AuthContext = Depends(require_permission(Permission.ANALYTICS_READ)),
     db: Session = Depends(get_db),
 ):
+    _verify_branch_ownership(db, ctx.org_id, branch_id)
     tz_name = ctx.organization.default_timezone if ctx.organization else "Africa/Addis_Ababa"
     today = datetime.now(timezone.utc).astimezone(get_zoneinfo(tz_name)).date()
     e_date = end_date or today

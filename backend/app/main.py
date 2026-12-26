@@ -4,6 +4,7 @@ import uuid
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -66,6 +67,8 @@ async def security_and_request_id_middleware(request: Request, call_next):
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()"
+    response.headers["X-Permitted-Cross-Domain-Policies"] = "none"
     return response
 
 
@@ -89,7 +92,7 @@ async def validation_error_handler(request: Request, exc: RequestValidationError
         content={
             "code": "VALIDATION_ERROR",
             "message": "Invalid request payload or parameters.",
-            "details": {"errors": exc.errors()},
+            "details": {"errors": jsonable_encoder(exc.errors())},
             "request_id": getattr(request.state, "request_id", None),
         },
     )

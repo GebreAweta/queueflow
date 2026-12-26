@@ -44,6 +44,8 @@ def check_frontend_routes() -> None:
         "/contact",
         "/login",
         "/register",
+        "/forgot-password",
+        "/reset-password",
         "/appointments",
         "/book/addis-care-clinic",
         "/book/addis-care-clinic/bole-main",

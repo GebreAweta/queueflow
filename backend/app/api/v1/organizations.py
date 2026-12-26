@@ -312,6 +312,9 @@ def invite_team_member(
     ctx: AuthContext = Depends(require_permission(Permission.TEAM_MANAGE)),
     db: Session = Depends(get_db),
 ) -> dict:
+    # Prevent privilege escalation: only OWNER (or platform admin) may grant OWNER role
+    if payload.role == RoleName.OWNER and ctx.role != RoleName.OWNER.value and not ctx.user.is_platform_admin:
+        raise ForbiddenError("Only an organization OWNER may grant the OWNER role.", code="ROLE_ESCALATION_DENIED")
     email_norm = payload.email.strip().lower()
     user = db.execute(select(User).where(User.email == email_norm)).scalar_one_or_none()
     if not user:
@@ -359,3 +362,46 @@ def invite_team_member(
         "full_name": user.full_name,
         "role": member.role,
     }
+
+
+class TeamMemberUpdate(BaseModel):
+    role: RoleName | None = None
+    is_active: bool | None = None
+
+
+@router.patch("/current/team/{membership_id}")
+def update_team_member(
+    request: Request,
+    membership_id: uuid.UUID,
+    payload: TeamMemberUpdate,
+    ctx: AuthContext = Depends(require_permission(Permission.TEAM_MANAGE)),
+    db: Session = Depends(get_db),
+) -> dict:
+    member = db.execute(
+        select(OrganizationMember).where(
+            OrganizationMember.id == membership_id,
+            OrganizationMember.organization_id == ctx.org_id,
+        )
+    ).scalar_one_or_none()
+    if not member:
+        raise NotFoundError("Team member not found.")
+    if payload.role == RoleName.OWNER and ctx.role != RoleName.OWNER.value and not ctx.user.is_platform_admin:
+        raise ForbiddenError("Only an organization OWNER may grant the OWNER role.", code="ROLE_ESCALATION_DENIED")
+    if member.user_id == ctx.user.id and payload.is_active is False:
+        raise ConflictError("You cannot deactivate your own membership.")
+    if payload.role is not None:
+        member.role = payload.role.value
+    if payload.is_active is not None:
+        member.is_active = payload.is_active
+    record_audit_log(
+        db,
+        organization_id=ctx.org_id,
+        actor_id=ctx.user.id,
+        action="TEAM_MEMBER_UPDATED",
+        resource_type="organization_member",
+        resource_id=member.id,
+        ip_address=get_client_ip(request),
+        details={"role": member.role, "is_active": member.is_active},
+    )
+    db.commit()
+    return {"membership_id": str(member.id), "role": member.role, "is_active": member.is_active}

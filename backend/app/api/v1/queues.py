@@ -371,7 +371,17 @@ def create_walkin_ticket(
         )
 
     customer_id = payload.customer_id
-    if not customer_id and payload.customer_name:
+    if customer_id:
+        cust_exists = db.execute(
+            select(Customer.id).where(
+                Customer.id == customer_id,
+                Customer.organization_id == ctx.org_id,
+                Customer.is_deleted.is_(False),
+            )
+        ).scalar_one_or_none()
+        if not cust_exists:
+            raise NotFoundError("Customer not found in this organization.")
+    elif payload.customer_name:
         cust = find_or_create_customer(
             db,
             organization_id=ctx.org_id,
@@ -428,13 +438,14 @@ def call_ticket(
     db: Session = Depends(get_db),
 ) -> dict:
     t = _get_ticket_for_action(db, ctx, ticket_id)
+    staff_id, counter_id = _validate_staff_and_counter(db, ctx.org_id, payload)
     transition_ticket(
         db,
         ticket=t,
         target_status=QueueTicketStatus.CALLED,
         actor_id=ctx.user.id,
-        staff_id=payload.staff_id if payload else None,
-        counter_id=payload.counter_id if payload else None,
+        staff_id=staff_id,
+        counter_id=counter_id,
     )
     db.commit()
     db.refresh(t)
@@ -449,13 +460,14 @@ def start_ticket(
     db: Session = Depends(get_db),
 ) -> dict:
     t = _get_ticket_for_action(db, ctx, ticket_id)
+    staff_id, counter_id = _validate_staff_and_counter(db, ctx.org_id, payload)
     transition_ticket(
         db,
         ticket=t,
         target_status=QueueTicketStatus.SERVING,
         actor_id=ctx.user.id,
-        staff_id=payload.staff_id if payload else None,
-        counter_id=payload.counter_id if payload else None,
+        staff_id=staff_id,
+        counter_id=counter_id,
     )
     db.commit()
     db.refresh(t)

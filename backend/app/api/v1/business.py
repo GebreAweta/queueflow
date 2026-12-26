@@ -151,6 +151,14 @@ class CustomerCreate(BaseModel):
     notes: str = ""
 
 
+class CustomerUpdate(BaseModel):
+    full_name: str | None = Field(default=None, min_length=2, max_length=200)
+    phone: str | None = None
+    email: EmailStr | None = None
+    preferred_language: str | None = Field(default=None, pattern="^(en|am)$")
+    notes: str | None = None
+
+
 # --- Branches ---
 def _branch_dict(b: Branch) -> dict:
     return {
@@ -263,6 +271,11 @@ def get_branch_working_hours(
     ctx: AuthContext = Depends(require_permission(Permission.BRANCH_READ)),
     db: Session = Depends(get_db),
 ) -> list[dict]:
+    branch = db.execute(
+        select(Branch.id).where(Branch.id == branch_id, Branch.organization_id == ctx.org_id)
+    ).scalar_one_or_none()
+    if not branch:
+        raise NotFoundError("Branch not found.")
     rows = db.execute(
         select(WorkingHours)
         .where(WorkingHours.organization_id == ctx.org_id, WorkingHours.branch_id == branch_id)
@@ -412,7 +425,14 @@ def update_service(
     ).scalar_one_or_none()
     if not svc:
         raise NotFoundError("Service not found.")
-    for k, v in payload.model_dump(exclude_unset=True).items():
+    updates = payload.model_dump(exclude_unset=True)
+    if updates.get("branch_id"):
+        b = db.execute(
+            select(Branch.id).where(Branch.id == updates["branch_id"], Branch.organization_id == ctx.org_id)
+        ).scalar_one_or_none()
+        if not b:
+            raise NotFoundError("Branch not found in this organization.")
+    for k, v in updates.items():
         if k == "ticket_prefix" and v:
             v = v.upper()
         if k == "currency" and v:
@@ -540,6 +560,12 @@ def update_staff(
     if not st:
         raise NotFoundError("Staff member not found.")
     updates = payload.model_dump(exclude_unset=True)
+    if updates.get("branch_id"):
+        b = db.execute(
+            select(Branch.id).where(Branch.id == updates["branch_id"], Branch.organization_id == ctx.org_id)
+        ).scalar_one_or_none()
+        if not b:
+            raise NotFoundError("Branch not found in this organization.")
     service_ids = updates.pop("service_ids", None)
     for k, v in updates.items():
         setattr(st, k, v)
@@ -771,6 +797,7 @@ def list_customers(
             "phone": c.phone,
             "email": c.email,
             "preferred_language": c.preferred_language,
+            "notes": c.notes,
             "created_at": c.created_at.isoformat(),
         }
         for c in rows
@@ -808,6 +835,53 @@ def create_customer(
         "phone": cust.phone,
         "email": cust.email,
         "preferred_language": cust.preferred_language,
+        "notes": cust.notes,
+    }
+
+
+@router.patch("/customers/{customer_id}")
+def update_customer(
+    customer_id: uuid.UUID,
+    payload: CustomerUpdate,
+    ctx: AuthContext = Depends(require_permission(Permission.CUSTOMER_MANAGE)),
+    db: Session = Depends(get_db),
+) -> dict:
+    cust = db.execute(
+        select(Customer).where(
+            Customer.id == customer_id,
+            Customer.organization_id == ctx.org_id,
+            Customer.is_deleted.is_(False),
+        )
+    ).scalar_one_or_none()
+    if not cust:
+        raise NotFoundError("Customer not found.")
+    updates = payload.model_dump(exclude_unset=True)
+    if "phone" in updates:
+        norm_phone = normalize_phone(updates["phone"])
+        if norm_phone and norm_phone != cust.phone:
+            dup = db.execute(
+                select(Customer.id).where(
+                    Customer.organization_id == ctx.org_id,
+                    Customer.phone == norm_phone,
+                    Customer.id != cust.id,
+                )
+            ).scalar_one_or_none()
+            if dup:
+                raise ConflictError("Another customer already uses this phone number.")
+        updates["phone"] = norm_phone
+    if "email" in updates and updates["email"]:
+        updates["email"] = updates["email"].strip().lower()
+    for k, v in updates.items():
+        setattr(cust, k, v.strip() if k == "full_name" and v else v)
+    db.commit()
+    db.refresh(cust)
+    return {
+        "id": str(cust.id),
+        "full_name": cust.full_name,
+        "phone": cust.phone,
+        "email": cust.email,
+        "preferred_language": cust.preferred_language,
+        "notes": cust.notes,
     }
 
 

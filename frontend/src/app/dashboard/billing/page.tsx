@@ -16,6 +16,9 @@ interface BillingData {
 export default function BillingPage() {
   const qc = useQueryClient();
   const [notice, setNotice] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [currency, setCurrency] = useState<"ETB" | "USD">("ETB");
+
   const { data } = useQuery<BillingData>({
     queryKey: ["billing"],
     queryFn: () => apiRequest<BillingData>("/billing"),
@@ -25,21 +28,23 @@ export default function BillingPage() {
     mutationFn: (plan: string) =>
       apiRequest<{ checkout: { message: string } }>("/billing/upgrade-request", {
         method: "POST",
-        body: JSON.stringify({ plan, currency: data?.subscription.currency || "ETB" }),
+        body: JSON.stringify({ plan, currency }),
       }),
     onSuccess: (res) => {
+      setErr(null);
       setNotice(res.checkout.message);
       qc.invalidateQueries({ queryKey: ["billing"] });
+    },
+    onError: (e: Error) => {
+      setNotice(null);
+      setErr(e.message);
     },
   });
 
   return (
     <DashboardShell title="Billing & Subscription">
-      {notice && (
-        <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-          {notice}
-        </div>
-      )}
+      {err && <div className="mb-4 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{err}</div>}
+      {notice && <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">{notice}</div>}
       {data && (
         <div className="space-y-6">
           <div className="grid gap-4 sm:grid-cols-3">
@@ -55,8 +60,14 @@ export default function BillingPage() {
               </p>
             </div>
             <div className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-              <p className="text-xs text-slate-500">Payment Provider</p>
-              <p className="mt-1 text-lg font-semibold uppercase">{data.subscription.external_provider}</p>
+              <label className="block text-xs text-slate-500">
+                Invoice Currency
+                <select value={currency} onChange={(e) => setCurrency(e.target.value as "ETB" | "USD")} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-semibold text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100">
+                  <option value="ETB">ETB — Ethiopian Birr</option>
+                  <option value="USD">USD — US Dollar</option>
+                </select>
+              </label>
+              <p className="mt-1 text-[11px] text-slate-400">Provider: {data.subscription.external_provider.toUpperCase()}</p>
             </div>
           </div>
 
@@ -64,12 +75,14 @@ export default function BillingPage() {
             {data.plans.map((p) => (
               <div key={p.code} className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
                 <h3 className="font-bold">{p.name}</h3>
-                <p className="mt-2 text-lg font-semibold">{p.suggested_price_etb} ETB</p>
+                <p className="mt-2 text-lg font-semibold">
+                  {currency === "ETB" ? `${p.suggested_price_etb} ETB` : `$${p.suggested_price_usd}`}
+                </p>
                 <p className="text-xs text-slate-500">
                   {p.max_branches ?? "Multi"} branch &middot; {p.max_staff ?? "Extended"} staff
                 </p>
                 <button
-                  disabled={data.subscription.plan === p.code}
+                  disabled={data.subscription.plan === p.code || upgrade.isPending}
                   onClick={() => upgrade.mutate(p.code)}
                   className="mt-4 w-full rounded-lg bg-brand-600 py-1.5 text-xs font-semibold text-white disabled:opacity-40"
                 >
