@@ -1,0 +1,42 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+
+# Node / Next.js
+node_modules/
+frontend/.next/
+frontend/out/
+frontend/coverage/
+*.tsbuildinfo
+
+# Environment & Secrets
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# Local runtime data
+*.db
+*.sqlite3
+/tmp/queueflow-*
+pgdata/
+redisdata/
+logs/
+*.log
+notifications_dev_outbox/
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+playwright-report/
+test-results/

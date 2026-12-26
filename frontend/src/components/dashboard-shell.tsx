@@ -1,0 +1,234 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { useState, type ReactNode } from "react";
+import {
+  LayoutDashboard,
+  Calendar,
+  CalendarCheck,
+  ListOrdered,
+  Users,
+  Briefcase,
+  UserCheck,
+  Building2,
+  BarChart3,
+  Bell,
+  Shield,
+  CreditCard,
+  Settings,
+  LogOut,
+  Menu,
+  X,
+  Globe,
+  Moon,
+  Sun,
+  Layers,
+  Tv,
+} from "lucide-react";
+import { cn } from "@/lib/utils";
+import { useSession } from "@/lib/use-session";
+import { useLocale, useTheme } from "./providers";
+import { t, type TranslationKey } from "@/lib/i18n";
+
+const NAV_ITEMS: Array<{ href: string; key: TranslationKey; icon: React.ComponentType<{ className?: string }> }> = [
+  { href: "/dashboard", key: "dashboard", icon: LayoutDashboard },
+  { href: "/dashboard/calendar", key: "calendar", icon: Calendar },
+  { href: "/dashboard/appointments", key: "appointments", icon: CalendarCheck },
+  { href: "/dashboard/queue", key: "liveQueue", icon: ListOrdered },
+  { href: "/dashboard/customers", key: "customers", icon: Users },
+  { href: "/dashboard/services", key: "services", icon: Briefcase },
+  { href: "/dashboard/staff", key: "staff", icon: UserCheck },
+  { href: "/dashboard/branches", key: "branches", icon: Building2 },
+  { href: "/dashboard/analytics", key: "analytics", icon: BarChart3 },
+  { href: "/dashboard/notifications", key: "notifications", icon: Bell },
+  { href: "/dashboard/team", key: "team", icon: Shield },
+  { href: "/dashboard/billing", key: "billing", icon: CreditCard },
+  { href: "/dashboard/settings", key: "settings", icon: Settings },
+];
+
+export function DashboardShell({
+  children,
+  title,
+  mode = "business",
+}: {
+  children: ReactNode;
+  title?: string;
+  mode?: "business" | "staff" | "admin";
+}) {
+  const pathname = usePathname();
+  const router = useRouter();
+  const { user, isLoading, logout } = useSession();
+  const { locale, setLocale } = useLocale();
+  const { dark, toggleDark } = useTheme();
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+
+  const items =
+    mode === "staff"
+      ? [
+          { href: "/staff", label: "Staff Overview", icon: LayoutDashboard },
+          { href: "/staff/queue", label: "Queue Console", icon: ListOrdered },
+          { href: "/staff/appointments", label: "My Appointments", icon: CalendarCheck },
+          { href: "/staff/schedule", label: "Schedule", icon: Calendar },
+        ]
+      : mode === "admin"
+      ? [
+          { href: "/admin", label: "Admin Overview", icon: Shield },
+          { href: "/admin/businesses", label: "Businesses", icon: Building2 },
+          { href: "/admin/subscriptions", label: "Subscriptions", icon: CreditCard },
+          { href: "/admin/audit-logs", label: "Audit Logs", icon: ListOrdered },
+          { href: "/admin/system-health", label: "System Health", icon: BarChart3 },
+        ]
+      : NAV_ITEMS.map((i) => ({ href: i.href, label: t(locale, i.key), icon: i.icon }));
+
+  if (isLoading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50 dark:bg-slate-950">
+        <div className="text-sm text-slate-500">{t(locale, "loading")}</div>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-slate-50 p-6 text-center dark:bg-slate-950">
+        <h1 className="text-xl font-semibold">Sign in required</h1>
+        <p className="max-w-sm text-sm text-slate-500">
+          Please sign in with your QueueFlow business account to access this workspace.
+        </p>
+        <Link href="/login" className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-700">
+          Go to Sign In
+        </Link>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex min-h-screen bg-slate-50 dark:bg-slate-950">
+      {/* Sidebar */}
+      <aside
+        className={cn(
+          "fixed inset-y-0 left-0 z-40 flex w-64 flex-col border-r border-slate-200 bg-white transition-transform lg:static lg:translate-x-0 dark:border-slate-800 dark:bg-slate-900",
+          sidebarOpen ? "translate-x-0" : "-translate-x-full"
+        )}
+      >
+        <div className="flex h-16 items-center justify-between border-b border-slate-200 px-4 dark:border-slate-800">
+          <Link href="/dashboard" className="flex items-center gap-2 font-bold">
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-600 text-white">
+              <Layers className="h-4 w-4" />
+            </span>
+            <span>QueueFlow</span>
+          </Link>
+          <button type="button" onClick={() => setSidebarOpen(false)} className="lg:hidden">
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        <div className="border-b border-slate-200 px-4 py-3 dark:border-slate-800">
+          <p className="truncate text-xs font-medium uppercase tracking-wider text-slate-400">
+            {mode === "admin" ? "Platform Admin" : mode === "staff" ? "Staff Workspace" : "Organization"}
+          </p>
+          <p className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">
+            {user.active_organization?.name || user.full_name}
+          </p>
+          <p className="text-xs text-slate-500">
+            {user.role || "MEMBER"} &middot; {user.active_organization?.default_currency || "ETB"}
+          </p>
+        </div>
+
+        <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-3">
+          {items.map((item) => {
+            const Icon = item.icon;
+            const active = pathname === item.href;
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                onClick={() => setSidebarOpen(false)}
+                className={cn(
+                  "flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
+                  active
+                    ? "bg-brand-50 text-brand-700 dark:bg-brand-900/40 dark:text-brand-300"
+                    : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                )}
+              >
+                <Icon className="h-4 w-4 shrink-0" />
+                <span className="truncate">{item.label}</span>
+              </Link>
+            );
+          })}
+        </nav>
+
+        <div className="space-y-1 border-t border-slate-200 p-3 dark:border-slate-800">
+          {user.active_organization && (
+            <Link
+              href={`/book/${user.active_organization.slug}`}
+              className="flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-medium text-brand-600 hover:bg-brand-50 dark:text-brand-400 dark:hover:bg-slate-800"
+            >
+              <Tv className="h-3.5 w-3.5" /> Public Booking Link
+            </Link>
+          )}
+          <div className="flex gap-2 px-1">
+            <button
+              type="button"
+              onClick={() => setLocale(locale === "en" ? "am" : "en")}
+              className="flex flex-1 items-center justify-center gap-1 rounded-lg border border-slate-200 py-1.5 text-xs font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+            >
+              <Globe className="h-3.5 w-3.5" />
+              {locale === "en" ? "አማርኛ" : "EN"}
+            </button>
+            <button
+              type="button"
+              onClick={toggleDark}
+              className="flex items-center justify-center rounded-lg border border-slate-200 px-2.5 py-1.5 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+            >
+              {dark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={async () => {
+              await logout();
+              router.push("/login");
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/30"
+          >
+            <LogOut className="h-4 w-4" />
+            {t(locale, "logout")}
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Content */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-slate-200 bg-white/95 px-4 backdrop-blur sm:px-6 dark:border-slate-800 dark:bg-slate-900/95">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setSidebarOpen(true)}
+              className="rounded-lg p-1.5 hover:bg-slate-100 lg:hidden dark:hover:bg-slate-800"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
+            <h1 className="truncate text-lg font-semibold text-slate-900 dark:text-white">
+              {title || "Dashboard"}
+            </h1>
+          </div>
+          <div className="flex items-center gap-3 text-xs text-slate-500">
+            <span className="hidden sm:inline">{user.email}</span>
+            {user.is_platform_admin && mode !== "admin" && (
+              <Link href="/admin" className="rounded-md bg-slate-100 px-2 py-1 font-medium text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200">
+                Admin
+              </Link>
+            )}
+            <Link href="/staff/queue" className="rounded-md bg-slate-100 px-2 py-1 font-medium text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200">
+              Staff View
+            </Link>
+          </div>
+        </header>
+
+        <main className="mx-auto w-full max-w-7xl flex-1 p-4 sm:p-6">{children}</main>
+      </div>
+    </div>
+  );
+}
