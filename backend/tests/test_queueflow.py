@@ -718,3 +718,60 @@ def test_production_secret_validation():
     s = Settings(app_env="production", secret_key="a" * 40, encryption_key="", cookie_secure=True)
     with pytest.raises(ValueError, match="ENCRYPTION_KEY"):
         s.validate_production_secrets()
+
+
+def test_checkin_ticket_syncs_linked_appointment_and_cross_tenant_fk_blocked(client: TestClient):
+    org_a = _setup_business_graph(client, "sync-a")
+    org_b = _setup_business_graph(client, "sync-b")
+    slot = _next_day_slot_utc(15, 0)
+
+    # Cross-tenant FK injection attempts must fail with 404
+    assert (
+        client.post(
+            "/api/v1/counters",
+            json={"branch_id": org_b["branch_id"], "label": "Hijack Counter"},
+            headers=org_a["headers"],
+        ).status_code
+        == 404
+    )
+    assert (
+        client.post(
+            "/api/v1/queues",
+            json={"branch_id": org_a["branch_id"], "service_id": org_b["service_id"], "name": "Bad Queue"},
+            headers=org_a["headers"],
+        ).status_code
+        == 404
+    )
+    assert (
+        client.post(
+            "/api/v1/display-tokens",
+            json={"branch_id": org_a["branch_id"], "queue_id": org_b["queue_id"], "name": "Bad TV"},
+            headers=org_a["headers"],
+        ).status_code
+        == 404
+    )
+
+    # Appointment check-in -> start ticket -> complete ticket keeps Appointment status in sync
+    appt = client.post(
+        "/api/v1/appointments",
+        json={
+            "branch_id": org_a["branch_id"],
+            "service_id": org_a["service_id"],
+            "staff_id": org_a["staff_id"],
+            "customer_name": "Sync Customer",
+            "customer_phone": "+251966001122",
+            "start_time": slot.isoformat(),
+        },
+        headers=org_a["headers"],
+    ).json()
+    appt_id = appt["id"]
+    ci = client.post(f"/api/v1/appointments/{appt_id}/check-in", headers=org_a["headers"]).json()
+    tid = ci["queue_ticket"]["id"]
+    assert client.get(f"/api/v1/appointments/{appt_id}", headers=org_a["headers"]).json()["status"] == "CHECKED_IN"
+
+    client.post(f"/api/v1/queue-tickets/{tid}/call", headers=org_a["headers"])
+    client.post(f"/api/v1/queue-tickets/{tid}/start", headers=org_a["headers"])
+    assert client.get(f"/api/v1/appointments/{appt_id}", headers=org_a["headers"]).json()["status"] == "IN_SERVICE"
+
+    client.post(f"/api/v1/queue-tickets/{tid}/complete", headers=org_a["headers"])
+    assert client.get(f"/api/v1/appointments/{appt_id}", headers=org_a["headers"]).json()["status"] == "COMPLETED"

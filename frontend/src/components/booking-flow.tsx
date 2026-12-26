@@ -82,7 +82,7 @@ export function BookingFlow({ presetBranchSlug }: { presetBranchSlug?: string })
     biz?.branches[0]?.id ||
     "";
 
-  const { data: avail, isFetching: slotsLoading } = useQuery<{ slots: Slot[] }>({
+  const { data: avail, isFetching: slotsLoading, refetch: refetchSlots } = useQuery<{ slots: Slot[] }>({
     queryKey: ["public-avail", slug, effectiveBranchId, serviceId, selectedDate, staffId],
     enabled: Boolean(biz && effectiveBranchId && serviceId && selectedDate),
     queryFn: () => {
@@ -121,6 +121,8 @@ export function BookingFlow({ presetBranchSlug }: { presetBranchSlug?: string })
       setConfirmation(res);
     } catch (err) {
       setBookingError(err instanceof Error ? err.message : "Could not complete booking.");
+      setSelectedSlot(null);
+      refetchSlots();
     } finally {
       setSubmitting(false);
     }

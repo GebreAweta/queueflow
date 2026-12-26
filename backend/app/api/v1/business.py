@@ -365,6 +365,15 @@ def create_service(
         ).scalar_one_or_none()
         if not b:
             raise NotFoundError("Branch not found in this organization.")
+    if payload.category_id:
+        cat = db.execute(
+            select(ServiceCategory.id).where(
+                ServiceCategory.id == payload.category_id,
+                ServiceCategory.organization_id == ctx.org_id,
+            )
+        ).scalar_one_or_none()
+        if not cat:
+            raise NotFoundError("Service category not found in this organization.")
     svc = Service(
         organization_id=ctx.org_id,
         **payload.model_dump(),
@@ -550,6 +559,35 @@ def update_staff(
     return _staff_dict(db, st)
 
 
+@router.get("/staff/{staff_id}/schedule")
+def get_staff_schedule(
+    staff_id: uuid.UUID,
+    ctx: AuthContext = Depends(require_permission(Permission.STAFF_READ)),
+    db: Session = Depends(get_db),
+) -> list[dict]:
+    st = db.execute(
+        select(StaffProfile).where(StaffProfile.id == staff_id, StaffProfile.organization_id == ctx.org_id)
+    ).scalar_one_or_none()
+    if not st:
+        raise NotFoundError("Staff member not found.")
+    rows = db.execute(
+        select(StaffSchedule)
+        .where(StaffSchedule.organization_id == ctx.org_id, StaffSchedule.staff_id == staff_id)
+        .order_by(StaffSchedule.day_of_week.asc())
+    ).scalars().all()
+    return [
+        {
+            "day_of_week": r.day_of_week,
+            "start_time": r.start_time.strftime("%H:%M"),
+            "end_time": r.end_time.strftime("%H:%M"),
+            "break_start": r.break_start.strftime("%H:%M") if r.break_start else None,
+            "break_end": r.break_end.strftime("%H:%M") if r.break_end else None,
+            "is_day_off": r.is_day_off,
+        }
+        for r in rows
+    ]
+
+
 @router.put("/staff/{staff_id}/schedule")
 def set_staff_schedule(
     staff_id: uuid.UUID,
@@ -611,6 +649,20 @@ def create_exception(
     ctx: AuthContext = Depends(require_permission(Permission.STAFF_MANAGE)),
     db: Session = Depends(get_db),
 ) -> dict:
+    if payload.branch_id:
+        b = db.execute(
+            select(Branch.id).where(Branch.id == payload.branch_id, Branch.organization_id == ctx.org_id)
+        ).scalar_one_or_none()
+        if not b:
+            raise NotFoundError("Branch not found in this organization.")
+    if payload.staff_id:
+        st = db.execute(
+            select(StaffProfile.id).where(
+                StaffProfile.id == payload.staff_id, StaffProfile.organization_id == ctx.org_id
+            )
+        ).scalar_one_or_none()
+        if not st:
+            raise NotFoundError("Staff member not found in this organization.")
     exc = ScheduleException(organization_id=ctx.org_id, **payload.model_dump())
     db.add(exc)
     db.commit()
@@ -621,6 +673,25 @@ def create_exception(
         "is_closed": exc.is_closed,
         "reason": exc.reason,
     }
+
+
+@router.delete("/schedule-exceptions/{exception_id}")
+def delete_exception(
+    exception_id: uuid.UUID,
+    ctx: AuthContext = Depends(require_permission(Permission.STAFF_MANAGE)),
+    db: Session = Depends(get_db),
+) -> dict:
+    exc = db.execute(
+        select(ScheduleException).where(
+            ScheduleException.id == exception_id,
+            ScheduleException.organization_id == ctx.org_id,
+        )
+    ).scalar_one_or_none()
+    if not exc:
+        raise NotFoundError("Schedule exception not found.")
+    db.delete(exc)
+    db.commit()
+    return {"message": "Schedule exception removed."}
 
 
 # --- Counters ---
@@ -652,6 +723,19 @@ def create_counter(
     ctx: AuthContext = Depends(require_permission(Permission.QUEUE_MANAGE)),
     db: Session = Depends(get_db),
 ) -> dict:
+    b = db.execute(
+        select(Branch.id).where(Branch.id == payload.branch_id, Branch.organization_id == ctx.org_id)
+    ).scalar_one_or_none()
+    if not b:
+        raise NotFoundError("Branch not found in this organization.")
+    if payload.current_staff_id:
+        st = db.execute(
+            select(StaffProfile.id).where(
+                StaffProfile.id == payload.current_staff_id, StaffProfile.organization_id == ctx.org_id
+            )
+        ).scalar_one_or_none()
+        if not st:
+            raise NotFoundError("Staff member not found in this organization.")
     counter = ServiceCounter(organization_id=ctx.org_id, **payload.model_dump())
     db.add(counter)
     try:

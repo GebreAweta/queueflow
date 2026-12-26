@@ -11,12 +11,20 @@ from app.core.exceptions import ConflictError, NotFoundError
 from app.core.utils import get_zoneinfo
 from app.models.base import (
     QUEUE_TICKET_TRANSITIONS,
+    AppointmentStatus,
     QueuePolicy,
     QueueTicketStatus,
     TicketSource,
 )
 from app.models.operations import Branch, Service, ServiceCounter, StaffProfile
-from app.models.scheduling import Queue, QueueDailyCounter, QueueEvent, QueueTicket
+from app.models.scheduling import (
+    Appointment,
+    AppointmentHistory,
+    Queue,
+    QueueDailyCounter,
+    QueueEvent,
+    QueueTicket,
+)
 from app.security.crypto import generate_opaque_token
 from app.services.redis_client import publish_event
 
@@ -390,9 +398,46 @@ def transition_ticket(
     elif target_status == QueueTicketStatus.SERVING:
         locked_ticket.serving_started_at = now
         evt_type = "QUEUE_TICKET_UPDATED"
+        # Keep linked appointment lifecycle in sync
+        if locked_ticket.appointment_id:
+            appt = db.get(Appointment, locked_ticket.appointment_id)
+            if appt and appt.status in (AppointmentStatus.CONFIRMED.value, AppointmentStatus.CHECKED_IN.value):
+                prev_status = appt.status
+                appt.status = AppointmentStatus.IN_SERVICE.value
+                appt.started_at = now
+                db.add(
+                    AppointmentHistory(
+                        organization_id=appt.organization_id,
+                        appointment_id=appt.id,
+                        from_status=prev_status,
+                        to_status=appt.status,
+                        changed_by_id=actor_id,
+                        reason="Queue ticket service started",
+                    )
+                )
     elif target_status == QueueTicketStatus.COMPLETED:
         locked_ticket.completed_at = now
         evt_type = "QUEUE_TICKET_COMPLETED"
+        if locked_ticket.appointment_id:
+            appt = db.get(Appointment, locked_ticket.appointment_id)
+            if appt and appt.status in (
+                AppointmentStatus.CONFIRMED.value,
+                AppointmentStatus.CHECKED_IN.value,
+                AppointmentStatus.IN_SERVICE.value,
+            ):
+                prev_status = appt.status
+                appt.status = AppointmentStatus.COMPLETED.value
+                appt.completed_at = now
+                db.add(
+                    AppointmentHistory(
+                        organization_id=appt.organization_id,
+                        appointment_id=appt.id,
+                        from_status=prev_status,
+                        to_status=appt.status,
+                        changed_by_id=actor_id,
+                        reason="Queue ticket completed",
+                    )
+                )
     elif target_status == QueueTicketStatus.CANCELLED:
         locked_ticket.cancelled_at = now
         evt_type = "QUEUE_TICKET_CANCELLED"

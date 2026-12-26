@@ -1,6 +1,7 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { DashboardShell } from "@/components/dashboard-shell";
 import { apiRequest } from "@/lib/api";
 
@@ -18,14 +19,36 @@ interface NotificationRow {
 }
 
 export default function NotificationsPage() {
+  const qc = useQueryClient();
+  const [tplForm, setTplForm] = useState({
+    event_type: "QUEUE_TICKET_ISSUED",
+    channel: "SMS",
+    language: "en",
+    subject: "Queue Ticket {ticket_number}",
+    body: "Ticket {ticket_number} issued. Estimated wait ~{estimated_wait} min.",
+  });
+  const [savedMsg, setSavedMsg] = useState<string | null>(null);
+
   const { data: logs = [] } = useQuery<NotificationRow[]>({
     queryKey: ["notifications"],
     queryFn: () => apiRequest<NotificationRow[]>("/notifications"),
   });
 
-  const { data: templates } = useQuery<{ defaults: Array<{ event_type: string; language: string; subject: string; body: string }> }>({
+  const { data: templates } = useQuery<{
+    custom: Array<{ id: string; event_type: string; channel: string; language: string; subject: string; body: string }>;
+    defaults: Array<{ event_type: string; language: string; subject: string; body: string }>;
+  }>({
     queryKey: ["notification-templates"],
     queryFn: () => apiRequest("/notification-templates"),
+  });
+
+  const saveTpl = useMutation({
+    mutationFn: () =>
+      apiRequest("/notification-templates", { method: "PUT", body: JSON.stringify(tplForm) }),
+    onSuccess: () => {
+      setSavedMsg("Custom notification template saved.");
+      qc.invalidateQueries({ queryKey: ["notification-templates"] });
+    },
   });
 
   return (
@@ -65,6 +88,36 @@ export default function NotificationsPage() {
             </table>
           </div>
         </div>
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            saveTpl.mutate();
+          }}
+          className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900"
+        >
+          <h2 className="text-base font-semibold">Customize Notification Template</h2>
+          {savedMsg && <p className="rounded-lg bg-emerald-50 p-2 text-xs text-emerald-700">{savedMsg}</p>}
+          <div className="grid gap-3 sm:grid-cols-3">
+            <select value={tplForm.event_type} onChange={(e) => setTplForm({ ...tplForm, event_type: e.target.value })} className="rounded-lg border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950">
+              {["APPOINTMENT_CREATED", "APPOINTMENT_REMINDER", "APPOINTMENT_RESCHEDULED", "APPOINTMENT_CANCELLED", "QUEUE_TICKET_ISSUED", "QUEUE_TURN_APPROACHING", "QUEUE_TICKET_CALLED"].map((ev) => (
+                <option key={ev} value={ev}>{ev}</option>
+              ))}
+            </select>
+            <select value={tplForm.channel} onChange={(e) => setTplForm({ ...tplForm, channel: e.target.value })} className="rounded-lg border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950">
+              {["EMAIL", "SMS", "TELEGRAM", "IN_APP"].map((ch) => (
+                <option key={ch} value={ch}>{ch}</option>
+              ))}
+            </select>
+            <select value={tplForm.language} onChange={(e) => setTplForm({ ...tplForm, language: e.target.value })} className="rounded-lg border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950">
+              <option value="en">English</option>
+              <option value="am">አማርኛ (Amharic)</option>
+            </select>
+          </div>
+          <input value={tplForm.subject} onChange={(e) => setTplForm({ ...tplForm, subject: e.target.value })} placeholder="Subject" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950" />
+          <textarea rows={2} value={tplForm.body} onChange={(e) => setTplForm({ ...tplForm, body: e.target.value })} placeholder="Body" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950" />
+          <button type="submit" className="rounded-lg bg-brand-600 px-4 py-2 text-xs font-semibold text-white">Save Template</button>
+        </form>
 
         <div className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
           <h2 className="mb-3 text-base font-semibold">Default Bilingual Templates (EN / አማርኛ)</h2>

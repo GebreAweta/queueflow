@@ -51,12 +51,23 @@ export default function AnalyticsPage() {
             <p className="text-xs text-slate-500">
               {data.range.start} to {data.range.end} ({data.range.timezone})
             </p>
-            <a
-              href={`${API_BASE}/dashboard/analytics/export`}
+            <button
+              type="button"
+              onClick={async () => {
+                const res = await fetch(`${API_BASE}/dashboard/analytics/export`, { credentials: "include" });
+                if (!res.ok) return;
+                const blob = await res.blob();
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = `queueflow-analytics-${data.range.start}-to-${data.range.end}.csv`;
+                a.click();
+                URL.revokeObjectURL(url);
+              }}
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900"
             >
               <Download className="h-3.5 w-3.5" /> Export CSV
-            </a>
+            </button>
           </div>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-6">
             {kpis.map(([label, val]) => (
@@ -96,6 +107,35 @@ export default function AnalyticsPage() {
                     <Bar dataKey="count" fill="#2563eb" radius={[4, 4, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
+              </div>
+            </div>
+          </div>
+
+          <div className="grid gap-6 lg:grid-cols-2">
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+              <h2 className="mb-3 text-sm font-semibold">Service Demand</h2>
+              <div className="divide-y divide-slate-100 text-xs dark:divide-slate-800">
+                {data.service_demand.length === 0 && <p className="py-4 text-slate-400">No demand data yet.</p>}
+                {data.service_demand.map((s) => (
+                  <div key={s.service} className="flex justify-between py-2">
+                    <span className="font-medium">{s.service}</span>
+                    <span className="queue-number font-bold">{s.count}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+              <h2 className="mb-3 text-sm font-semibold">Branch Performance</h2>
+              <div className="divide-y divide-slate-100 text-xs dark:divide-slate-800">
+                {data.branch_performance.length === 0 && <p className="py-4 text-slate-400">No branch data yet.</p>}
+                {data.branch_performance.map((b) => (
+                  <div key={b.branch} className="flex justify-between py-2">
+                    <span className="font-medium">{b.branch}</span>
+                    <span className="text-slate-500">
+                      {b.appointments} appts &middot; {b.tickets} tickets &middot; {b.completed} done
+                    </span>
+                  </div>
+                ))}
               </div>
             </div>
           </div>

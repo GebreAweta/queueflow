@@ -29,6 +29,7 @@ from app.models.platform import (
 from app.notifications.service import DEFAULT_TEMPLATES
 from app.security.rbac import Permission
 from app.services.analytics import get_analytics_report, get_dashboard_overview
+from app.services.audit import record_audit_log
 from app.services.billing import (
     PLAN_CATALOG,
     create_upgrade_invoice,
@@ -520,3 +521,81 @@ def admin_system_health(
         "users_total": user_count,
         "checked_at": datetime.now(timezone.utc).isoformat(),
     }
+
+
+class OrgStatusUpdate(BaseModel):
+    is_active: bool
+
+
+@router.patch("/admin/businesses/{org_id}/status")
+def admin_update_business_status(
+    org_id: uuid.UUID,
+    payload: OrgStatusUpdate,
+    admin: User = Depends(require_platform_admin),
+    db: Session = Depends(get_db),
+) -> dict:
+    org = db.get(Organization, org_id)
+    if not org:
+        raise NotFoundError("Organization not found.")
+    org.is_active = payload.is_active
+    record_audit_log(
+        db,
+        organization_id=org.id,
+        actor_id=admin.id,
+        action="ADMIN_ORG_STATUS_UPDATED",
+        resource_type="organization",
+        resource_id=org.id,
+        details={"is_active": payload.is_active},
+    )
+    db.commit()
+    return {"id": str(org.id), "is_active": org.is_active}
+
+
+@router.get("/admin/invoices")
+def admin_list_invoices(
+    admin: User = Depends(require_platform_admin),
+    db: Session = Depends(get_db),
+) -> list[dict]:
+    rows = db.execute(
+        select(BillingInvoice, Organization.name)
+        .join(Organization, Organization.id == BillingInvoice.organization_id)
+        .order_by(BillingInvoice.created_at.desc())
+        .limit(100)
+    ).all()
+    return [
+        {
+            "id": str(inv.id),
+            "invoice_number": inv.invoice_number,
+            "organization_name": org_name,
+            "amount": str(inv.amount),
+            "currency": inv.currency,
+            "status": inv.status,
+            "provider": inv.provider,
+            "created_at": inv.created_at.isoformat(),
+        }
+        for inv, org_name in rows
+    ]
+
+
+@router.post("/admin/invoices/{invoice_id}/confirm")
+def admin_confirm_invoice(
+    invoice_id: uuid.UUID,
+    admin: User = Depends(require_platform_admin),
+    db: Session = Depends(get_db),
+) -> dict:
+    inv = db.get(BillingInvoice, invoice_id)
+    if not inv:
+        raise NotFoundError("Invoice not found.")
+    inv.status = "PAID"
+    inv.paid_at = datetime.now(timezone.utc)
+    record_audit_log(
+        db,
+        organization_id=inv.organization_id,
+        actor_id=admin.id,
+        action="ADMIN_INVOICE_CONFIRMED",
+        resource_type="billing_invoice",
+        resource_id=inv.id,
+        details={"invoice_number": inv.invoice_number, "amount": str(inv.amount), "currency": inv.currency},
+    )
+    db.commit()
+    return {"id": str(inv.id), "status": inv.status, "paid_at": inv.paid_at.isoformat()}

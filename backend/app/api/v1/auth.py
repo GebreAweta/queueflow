@@ -489,5 +489,14 @@ def reset_password(
         raise UnauthorizedError("User not found.")
     user.password_hash = hash_password(payload.new_password)
     record.used_at = now
+    # Revoke all active refresh tokens on password reset
+    active_tokens = db.execute(
+        select(RefreshToken).where(
+            RefreshToken.user_id == user.id,
+            RefreshToken.revoked_at.is_(None),
+        )
+    ).scalars().all()
+    for rt in active_tokens:
+        rt.revoked_at = now
     db.commit()
     return {"message": "Password has been reset successfully."}

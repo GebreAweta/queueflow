@@ -11,7 +11,7 @@ from app.core.database import get_db
 from app.core.exceptions import ConflictError, NotFoundError
 from app.core.utils import get_zoneinfo, slugify
 from app.models.base import QueuePolicy, QueueTicketStatus, TicketSource
-from app.models.operations import Branch, Customer, Service, ServiceCounter
+from app.models.operations import Branch, Customer, Service, ServiceCounter, StaffProfile
 from app.models.scheduling import DisplayToken, Queue, QueueTicket
 from app.security.crypto import generate_opaque_token
 from app.security.rbac import Permission
@@ -152,6 +152,12 @@ def create_queue(
     ).scalar_one_or_none()
     if not branch:
         raise NotFoundError("Branch not found.")
+    if payload.service_id:
+        svc = db.execute(
+            select(Service.id).where(Service.id == payload.service_id, Service.organization_id == ctx.org_id)
+        ).scalar_one_or_none()
+        if not svc:
+            raise NotFoundError("Service not found in this organization.")
     base_slug = slugify(payload.name)
     slug = base_slug
     idx = 1
@@ -226,6 +232,30 @@ def list_queue_tickets(
     return [_ticket_dict(db, t) for t in rows]
 
 
+def _validate_staff_and_counter(
+    db: Session, org_id: uuid.UUID, payload: CallActionRequest | None
+) -> tuple[uuid.UUID | None, uuid.UUID | None]:
+    if not payload:
+        return None, None
+    staff_id = payload.staff_id
+    counter_id = payload.counter_id
+    if staff_id:
+        exists = db.execute(
+            select(StaffProfile.id).where(StaffProfile.id == staff_id, StaffProfile.organization_id == org_id)
+        ).scalar_one_or_none()
+        if not exists:
+            raise NotFoundError("Staff member not found in this organization.")
+    if counter_id:
+        exists = db.execute(
+            select(ServiceCounter.id).where(
+                ServiceCounter.id == counter_id, ServiceCounter.organization_id == org_id
+            )
+        ).scalar_one_or_none()
+        if not exists:
+            raise NotFoundError("Service counter not found in this organization.")
+    return staff_id, counter_id
+
+
 @router.post("/queues/{queue_id}/call-next")
 def call_next(
     queue_id: uuid.UUID,
@@ -238,11 +268,12 @@ def call_next(
     ).scalar_one_or_none()
     if not queue:
         raise NotFoundError("Queue not found.")
+    staff_id, counter_id = _validate_staff_and_counter(db, ctx.org_id, payload)
     ticket = call_next_ticket(
         db,
         queue=queue,
-        staff_id=payload.staff_id if payload else None,
-        counter_id=payload.counter_id if payload else None,
+        staff_id=staff_id,
+        counter_id=counter_id,
         actor_id=ctx.user.id,
     )
     db.commit()
@@ -524,6 +555,12 @@ def create_display_token(
     ).scalar_one_or_none()
     if not branch:
         raise NotFoundError("Branch not found.")
+    if payload.queue_id:
+        q = db.execute(
+            select(Queue.id).where(Queue.id == payload.queue_id, Queue.organization_id == ctx.org_id)
+        ).scalar_one_or_none()
+        if not q:
+            raise NotFoundError("Queue not found in this organization.")
     dt = DisplayToken(
         organization_id=ctx.org_id,
         branch_id=payload.branch_id,
