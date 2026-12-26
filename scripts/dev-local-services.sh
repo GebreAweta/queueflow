@@ -27,7 +27,7 @@ shared_buffers = 128MB
 EOF
   fi
 
-  if ! "$PG_BIN/pg_ctl" -D "$PG_DIR" status >/dev/null 2>&1; then
+  if ! "$PG_BIN/pg_isready" -h 127.0.0.1 -p "$PG_PORT" >/dev/null 2>&1; then
     echo "Starting PostgreSQL on 127.0.0.1:$PG_PORT..."
     "$PG_BIN/pg_ctl" -D "$PG_DIR" -l "$PG_DIR/postgres.log" start >/dev/null
   fi
