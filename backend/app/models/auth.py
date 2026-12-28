@@ -28,6 +28,7 @@ class User(Base, UUIDMixin, TimestampMixin):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     is_email_verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     is_platform_admin: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    token_version: Mapped[int] = mapped_column(Integer, default=1, server_default="1", nullable=False)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     memberships: Mapped[list["OrganizationMember"]] = relationship(
@@ -58,6 +59,7 @@ class Organization(Base, UUIDMixin, TimestampMixin):
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     slug: Mapped[str] = mapped_column(String(120), unique=True, index=True, nullable=False)
     industry: Mapped[str] = mapped_column(String(80), default="general", nullable=False)
+    business_type_slug: Mapped[str | None] = mapped_column(String(80), index=True, nullable=True)
     description: Mapped[str] = mapped_column(Text, default="", nullable=False)
     default_timezone: Mapped[str] = mapped_column(String(64), default="Africa/Addis_Ababa", nullable=False)
     default_currency: Mapped[str] = mapped_column(String(8), default="ETB", nullable=False)
@@ -66,6 +68,17 @@ class Organization(Base, UUIDMixin, TimestampMixin):
     contact_phone: Mapped[str | None] = mapped_column(String(40), nullable=True)
     logo_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    status: Mapped[str] = mapped_column(String(24), default="ACTIVE", server_default="ACTIVE", index=True, nullable=False)
+    suspension_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    suspension_message: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    suspension_policy: Mapped[dict] = mapped_column(
+        JSONB,
+        default=lambda: {"disable_admin": True, "disable_appointments": True, "disable_reservations": True, "disable_queue": True},
+        server_default='{"disable_admin": true, "disable_appointments": true, "disable_reservations": true, "disable_queue": true}',
+        nullable=False,
+    )
+    suspended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     settings: Mapped["BusinessSettings | None"] = relationship(
         back_populates="organization", uselist=False, cascade="all, delete-orphan"

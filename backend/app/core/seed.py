@@ -28,7 +28,10 @@ from app.models.operations import (
 from app.models.platform import Subscription
 from app.models.scheduling import DisplayToken, Queue
 from app.security.crypto import hash_password
+from app.security.platform_rbac import PlatformRoleName
 from app.security.rbac import RoleName
+from app.services.business_config import provision_organization_config
+from app.services.platform_admin import assign_platform_role, ensure_platform_rbac_seeded
 from app.services.queue_engine import issue_queue_ticket
 
 logger = logging.getLogger(__name__)
@@ -68,11 +71,14 @@ def seed_demo() -> None:
         )
         db.add_all([owner, reception])
         db.flush()
+        ensure_platform_rbac_seeded(db)
+        assign_platform_role(db, user=owner, role_name=PlatformRoleName.PLATFORM_SUPER_ADMIN)
 
         org = Organization(
             name="Addis Care Clinic & Service Center",
             slug="addis-care-clinic",
             industry="healthcare",
+            business_type_slug="medical_clinic",
             description="Modern outpatient appointments and smart waiting-room queue management in Addis Ababa.",
             default_timezone="Africa/Addis_Ababa",
             default_currency="ETB",
@@ -82,6 +88,7 @@ def seed_demo() -> None:
         )
         db.add(org)
         db.flush()
+        provision_organization_config(db, org, "medical_clinic")
 
         db.add(BusinessSettings(organization_id=org.id, booking_notice_minutes=30, slot_interval_minutes=30))
         db.add(OrganizationMember(organization_id=org.id, user_id=owner.id, role=RoleName.OWNER.value))

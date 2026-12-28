@@ -17,7 +17,7 @@ from app.api.deps import (
 )
 from app.core.config import settings
 from app.core.database import get_db
-from app.core.exceptions import ConflictError, UnauthorizedError
+from app.core.exceptions import ConflictError, ForbiddenError, UnauthorizedError, ValidationError
 from app.core.rate_limit import limiter
 from app.core.utils import slugify
 from app.models.auth import (
@@ -45,6 +45,12 @@ from app.security.crypto import (
 from app.security.rbac import RoleName
 from app.services.audit import record_audit_log
 from app.services.billing import ensure_default_subscription
+from app.services.business_config import provision_organization_config
+from app.services.platform_admin import (
+    get_or_create_platform_config,
+    get_user_platform_roles_and_permissions,
+    record_platform_audit,
+)
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -55,6 +61,7 @@ class RegisterRequest(BaseModel):
     full_name: str = Field(min_length=2, max_length=200)
     phone: str | None = Field(default=None, max_length=40)
     business_name: str | None = Field(default=None, max_length=200)
+    business_type_slug: str = Field(default="other_custom", max_length=80)
     default_timezone: str = Field(default="Africa/Addis_Ababa", max_length=64)
     default_currency: str = Field(default="ETB", max_length=8)
     preferred_language: str = Field(default="en", pattern="^(en|am)$")
@@ -115,18 +122,32 @@ def _clear_auth_cookies(response: Response) -> None:
         response.delete_cookie(key=name, path="/", domain=settings.cookie_domain)
 
 
-def _serialize_user(user: User, org: Organization | None, role: str | None) -> dict:
+def _serialize_user(
+    user: User,
+    org: Organization | None,
+    role: str | None,
+    db: Session | None = None,
+) -> dict:
+    platform_roles: list[str] = []
+    platform_permissions: list[str] = []
+    if db is not None:
+        r, p = get_user_platform_roles_and_permissions(db, user)
+        platform_roles = r
+        platform_permissions = sorted(p)
     return {
         "id": str(user.id),
         "email": user.email,
         "full_name": user.full_name,
         "phone": user.phone,
         "preferred_language": user.preferred_language,
-        "is_platform_admin": user.is_platform_admin,
+        "is_platform_admin": bool(platform_roles) if db is not None else user.is_platform_admin,
+        "platform_roles": platform_roles,
+        "platform_permissions": platform_permissions,
         "active_organization": {
             "id": str(org.id),
             "name": org.name,
             "slug": org.slug,
+            "status": org.status,
             "default_timezone": org.default_timezone,
             "default_currency": org.default_currency,
             "default_language": org.default_language,
@@ -145,6 +166,17 @@ def register(
     response: Response,
     db: Session = Depends(get_db),
 ) -> dict:
+    platform_cfg = get_or_create_platform_config(db)
+    if len(payload.password) < max(8, int(platform_cfg.min_password_length or 8)):
+        raise ValidationError(
+            f"Password must be at least {max(8, int(platform_cfg.min_password_length or 8))} characters long."
+        )
+    if payload.business_name and payload.business_name.strip() and not platform_cfg.allow_business_registration:
+        raise ForbiddenError(
+            "New business registrations are currently paused by the platform administrator.",
+            code="REGISTRATION_DISABLED",
+        )
+
     email_norm = payload.email.strip().lower()
     existing = db.execute(select(User).where(User.email == email_norm)).scalar_one_or_none()
     if existing:
@@ -179,6 +211,7 @@ def register(
             default_language=payload.preferred_language,
             contact_email=email_norm,
             contact_phone=payload.phone,
+            status="PENDING" if platform_cfg.require_business_approval else "ACTIVE",
         )
         db.add(org)
         db.flush()
@@ -186,6 +219,7 @@ def register(
         db.add(BusinessSettings(organization_id=org.id))
         db.add(OrganizationMember(organization_id=org.id, user_id=user.id, role=RoleName.OWNER.value))
         ensure_default_subscription(db, org.id, currency=org.default_currency)
+        provision_organization_config(db, org, payload.business_type_slug or "other_custom")
 
         default_branch = Branch(
             organization_id=org.id,
@@ -224,7 +258,8 @@ def register(
         subject=str(user.id),
         organization_id=str(org.id) if org else None,
         role=role,
-        is_platform_admin=user.is_platform_admin,
+        is_platform_admin=False,
+        token_version=user.token_version,
     )
     raw_refresh, refresh_hash, family_id, refresh_exp = create_refresh_token(str(user.id))
     csrf_token = generate_csrf_token()
@@ -242,7 +277,7 @@ def register(
 
     _set_auth_cookies(response, access_token=access_token, refresh_token=raw_refresh, csrf_token=csrf_token)
     return {
-        "user": _serialize_user(user, org, role),
+        "user": _serialize_user(user, org, role, db=db),
         "access_token": access_token,
         "csrf_token": csrf_token,
         "expires_at": access_exp.isoformat(),
@@ -272,12 +307,14 @@ def login(
     ).scalars().first()
     org = db.get(Organization, membership.organization_id) if membership else None
     role = membership.role if membership else None
+    platform_roles, _ = get_user_platform_roles_and_permissions(db, user)
 
     access_token, access_exp = create_access_token(
         subject=str(user.id),
         organization_id=str(org.id) if org else None,
         role=role,
-        is_platform_admin=user.is_platform_admin,
+        is_platform_admin=bool(platform_roles),
+        token_version=user.token_version,
     )
     raw_refresh, refresh_hash, family_id, refresh_exp = create_refresh_token(str(user.id))
     csrf_token = generate_csrf_token()
@@ -301,11 +338,22 @@ def login(
         ip_address=get_client_ip(request),
         user_agent=request.headers.get("user-agent"),
     )
+    if platform_roles:
+        record_platform_audit(
+            db,
+            actor_id=user.id,
+            action="PLATFORM_ADMIN_LOGIN",
+            target_type="user",
+            target_id=user.id,
+            request_id=getattr(request.state, "request_id", None),
+            ip_address=get_client_ip(request),
+            metadata={"roles": platform_roles},
+        )
     db.commit()
 
     _set_auth_cookies(response, access_token=access_token, refresh_token=raw_refresh, csrf_token=csrf_token)
     return {
-        "user": _serialize_user(user, org, role),
+        "user": _serialize_user(user, org, role, db=db),
         "access_token": access_token,
         "csrf_token": csrf_token,
         "expires_at": access_exp.isoformat(),
@@ -358,11 +406,13 @@ def refresh_session(
     org = db.get(Organization, membership.organization_id) if membership else None
     role = membership.role if membership else None
 
+    platform_roles, _ = get_user_platform_roles_and_permissions(db, user)
     new_access, access_exp = create_access_token(
         subject=str(user.id),
         organization_id=str(org.id) if org else None,
         role=role,
-        is_platform_admin=user.is_platform_admin,
+        is_platform_admin=bool(platform_roles),
+        token_version=user.token_version,
     )
     new_raw_refresh, new_refresh_hash, _, new_refresh_exp = create_refresh_token(str(user.id), family_id=family_id)
     csrf_token = generate_csrf_token()
@@ -383,7 +433,7 @@ def refresh_session(
 
     _set_auth_cookies(response, access_token=new_access, refresh_token=new_raw_refresh, csrf_token=csrf_token)
     return {
-        "user": _serialize_user(user, org, role),
+        "user": _serialize_user(user, org, role, db=db),
         "access_token": new_access,
         "csrf_token": csrf_token,
         "expires_at": access_exp.isoformat(),
@@ -424,7 +474,7 @@ def get_me(ctx: AuthContext = Depends(get_auth_context), db: Session = Depends(g
         }
         for m, org in memberships
     ]
-    data = _serialize_user(ctx.user, ctx.organization, ctx.role)
+    data = _serialize_user(ctx.user, ctx.organization, ctx.role, db=db)
     data["organizations"] = orgs
     return data
 
@@ -498,5 +548,6 @@ def reset_password(
     ).scalars().all()
     for rt in active_tokens:
         rt.revoked_at = now
+    user.token_version = int(user.token_version or 1) + 1
     db.commit()
     return {"message": "Password has been reset successfully."}

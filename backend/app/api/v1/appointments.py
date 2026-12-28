@@ -17,6 +17,7 @@ from app.notifications.service import enqueue_notification, make_idempotency_key
 from app.schemas.common import PaginatedResponse
 from app.security.rbac import Permission
 from app.services.audit import record_audit_log
+from app.services.platform_admin import enforce_org_not_suspended
 from app.services.queue_engine import issue_queue_ticket
 from app.services.scheduling import (
     calculate_available_slots,
@@ -156,6 +157,8 @@ def create_staff_appointment(
     ctx: AuthContext = Depends(require_permission(Permission.APPOINTMENT_MANAGE)),
     db: Session = Depends(get_db),
 ) -> dict:
+    if ctx.organization:
+        enforce_org_not_suspended(ctx.organization, "disable_appointments")
     appt = create_appointment(
         db,
         organization_id=ctx.org_id,

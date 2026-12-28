@@ -17,6 +17,7 @@ from app.security.crypto import encrypt_secret, generate_opaque_token, hash_pass
 from app.security.rbac import Permission, RoleName
 from app.services.audit import record_audit_log
 from app.services.billing import ensure_default_subscription
+from app.services.business_config import provision_organization_config
 
 router = APIRouter(prefix="/organizations", tags=["organizations"])
 
@@ -24,6 +25,7 @@ router = APIRouter(prefix="/organizations", tags=["organizations"])
 class OrganizationCreate(BaseModel):
     name: str = Field(min_length=2, max_length=200)
     industry: str = Field(default="general", max_length=80)
+    business_type_slug: str = Field(default="other_custom", max_length=80)
     description: str = Field(default="", max_length=2000)
     default_timezone: str = Field(default="Africa/Addis_Ababa", max_length=64)
     default_currency: str = Field(default="ETB", max_length=8)
@@ -127,6 +129,7 @@ def create_organization(
     db.add(BusinessSettings(organization_id=org.id))
     db.add(OrganizationMember(organization_id=org.id, user_id=ctx.user.id, role=RoleName.OWNER.value))
     ensure_default_subscription(db, org.id, currency=org.default_currency)
+    provision_organization_config(db, org, payload.business_type_slug or "other_custom")
 
     default_branch = Branch(
         organization_id=org.id,

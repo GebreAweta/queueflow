@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from slowapi.errors import RateLimitExceeded
 
-from app.api.v1 import appointments, auth, business, health, organizations, platform, public, queues, ws
+from app.api.v1 import appointments, auth, business, health, organizations, platform, platform_config, public, queues, super_admin, ws
 from app.core.config import settings
 from app.core.exceptions import AppError
 from app.core.logging import configure_logging
@@ -134,4 +134,6 @@ app.include_router(appointments.router, prefix=prefix)
 app.include_router(queues.router, prefix=prefix)
 app.include_router(public.router, prefix=prefix)
 app.include_router(platform.router, prefix=prefix)
+app.include_router(platform_config.router, prefix=prefix)
+app.include_router(super_admin.router, prefix=prefix)
 app.include_router(ws.router, prefix=prefix)

@@ -16,6 +16,7 @@ from app.models.operations import Branch, Service, ServiceCounter, StaffProfile
 from app.models.scheduling import Appointment, DisplayToken, Queue, QueueTicket
 from app.notifications.service import enqueue_notification, make_idempotency_key
 from app.services.audit import record_audit_log
+from app.services.platform_admin import enforce_org_not_suspended
 from app.services.queue_engine import (
     build_public_display_snapshot,
     estimate_wait_minutes,
@@ -155,6 +156,7 @@ def create_public_appointment(
     ).scalar_one_or_none()
     if not org:
         raise NotFoundError("Business not found.")
+    enforce_org_not_suspended(org, "disable_appointments")
 
     appt = create_appointment(
         db,

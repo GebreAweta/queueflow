@@ -16,6 +16,7 @@ from app.models.scheduling import DisplayToken, Queue, QueueTicket
 from app.security.crypto import generate_opaque_token
 from app.security.rbac import Permission
 from app.services.audit import record_audit_log
+from app.services.platform_admin import enforce_org_not_suspended
 from app.services.queue_engine import (
     call_next_ticket,
     estimate_wait_minutes,
@@ -342,6 +343,8 @@ def create_walkin_ticket(
     ctx: AuthContext = Depends(require_permission(Permission.QUEUE_OPERATE)),
     db: Session = Depends(get_db),
 ) -> dict:
+    if ctx.organization:
+        enforce_org_not_suspended(ctx.organization, "disable_queue")
     queue = db.execute(
         select(Queue).where(Queue.id == payload.queue_id, Queue.organization_id == ctx.org_id)
     ).scalar_one_or_none()

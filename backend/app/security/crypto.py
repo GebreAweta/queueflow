@@ -55,6 +55,7 @@ def create_access_token(
     organization_id: str | None = None,
     role: str | None = None,
     is_platform_admin: bool = False,
+    token_version: int = 1,
     extra: dict[str, Any] | None = None,
 ) -> tuple[str, datetime]:
     now = datetime.now(timezone.utc)
@@ -66,6 +67,7 @@ def create_access_token(
         "exp": int(expires.timestamp()),
         "jti": secrets.token_hex(12),
         "is_platform_admin": is_platform_admin,
+        "tv": int(token_version or 1),
     }
     if organization_id:
         payload["org_id"] = organization_id

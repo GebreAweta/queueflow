@@ -49,17 +49,24 @@ def check_frontend_routes() -> None:
         "/appointments",
         "/book/addis-care-clinic",
         "/book/addis-care-clinic/bole-main",
+        "/business/addis-care-clinic",
         f"/display/{DEMO_DISPLAY_TOKEN}",
         "/dashboard",
         "/dashboard/calendar",
         "/dashboard/appointments",
         "/dashboard/queue",
+        "/dashboard/resources",
+        "/dashboard/reservations",
+        "/dashboard/workflows",
         "/dashboard/customers",
         "/dashboard/services",
         "/dashboard/staff",
         "/dashboard/branches",
         "/dashboard/analytics",
         "/dashboard/notifications",
+        "/dashboard/modules",
+        "/dashboard/page-builder",
+        "/dashboard/customization",
         "/dashboard/team",
         "/dashboard/billing",
         "/dashboard/settings",
@@ -72,6 +79,15 @@ def check_frontend_routes() -> None:
         "/admin/subscriptions",
         "/admin/audit-logs",
         "/admin/system-health",
+        "/platform",
+        "/platform/businesses",
+        "/platform/users",
+        "/platform/business-types",
+        "/platform/modules",
+        "/platform/subscriptions",
+        "/platform/analytics",
+        "/platform/audit-logs",
+        "/platform/settings",
     ]
     with httpx.Client(timeout=15.0) as client:
         for route in routes:
@@ -97,7 +113,10 @@ async def check_live_api_and_websockets() -> None:
 
         # Availability -> Book -> Verify slot removed -> Self-service cancel -> Verify restored
         tz = ZoneInfo(branch["timezone"])
-        target_date = (datetime.now(tz).date() + timedelta(days=7)).isoformat()
+        d = datetime.now(tz).date() + timedelta(days=7)
+        if d.weekday() == 6:  # Sunday is closed in default clinic schedule
+            d += timedelta(days=1)
+        target_date = d.isoformat()
         avail_before = (
             await client.get(
                 "/api/v1/public/availability",
@@ -240,6 +259,14 @@ async def check_live_api_and_websockets() -> None:
         assert (await client.get("/api/v1/billing")).status_code == 200
         assert (await client.get("/api/v1/audit-logs")).status_code == 200
         assert (await client.get("/api/v1/admin/system-health")).status_code == 200
+        # Platform Super Admin live API verification
+        p_me = await client.get("/api/v1/platform/me")
+        assert p_me.status_code == 200
+        assert "PLATFORM_SUPER_ADMIN" in p_me.json()["roles"]
+        p_dash = await client.get("/api/v1/platform/dashboard")
+        assert p_dash.status_code == 200
+        assert p_dash.json()["kpis"]["total_businesses"] >= 1
+        assert (await client.get("/api/v1/platform/health")).status_code == 200
         assert (await client.post("/api/v1/auth/logout", headers=csrf_hdr)).status_code == 200
         print("[PASS] 4. Cookie/CSRF auth, dashboard, analytics CSV, billing, audit & admin verified")
 
@@ -297,7 +324,9 @@ async def check_headless_chromium_cdp() -> None:
 
             checks = [
                 (f"{FRONTEND}/", "Eliminate long lines"),
+                (f"{FRONTEND}/register", "Choose Your Business Type"),
                 (f"{FRONTEND}/book/addis-care-clinic", "General Consultation"),
+                (f"{FRONTEND}/business/addis-care-clinic", "Addis Care Clinic"),
                 (f"{FRONTEND}/display/{DEMO_DISPLAY_TOKEN}", "Bole Main Branch"),
                 (f"{FRONTEND}/login", "Sign in to QueueFlow"),
             ]

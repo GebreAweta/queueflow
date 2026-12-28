@@ -10,7 +10,14 @@ from app.core.database import get_db, set_tenant_context
 from app.core.exceptions import ForbiddenError, UnauthorizedError
 from app.models.auth import Organization, OrganizationMember, User
 from app.security.crypto import decode_token
+from app.security.platform_rbac import PlatformPermission
 from app.security.rbac import Permission, has_permission
+from app.services.platform_admin import (
+    enforce_org_not_suspended,
+    get_active_support_session,
+    get_user_platform_roles_and_permissions,
+    is_platform_super_admin,
+)
 
 ACCESS_COOKIE_NAME = "qf_access_token"
 REFRESH_COOKIE_NAME = "qf_refresh_token"
@@ -24,6 +31,8 @@ class AuthContext:
     organization: Organization | None
     membership: OrganizationMember | None
     role: str | None
+    is_support_access: bool = False
+    support_session_id: uuid.UUID | None = None
 
     @property
     def org_id(self) -> uuid.UUID:
@@ -32,13 +41,29 @@ class AuthContext:
         return self.organization.id
 
     def require_permission(self, permission: Permission) -> None:
-        if self.user.is_platform_admin:
+        if self.is_support_access:
+            # Explicit read/support inspection allowed; tenant ownership/billing destructive actions remain restricted via RBAC
+            if permission in {Permission.BILLING_MANAGE}:
+                raise ForbiddenError(
+                    "Support access sessions cannot modify tenant billing directly.",
+                    code="SUPPORT_ACCESS_RESTRICTED",
+                )
             return
         if not self.role or not has_permission(self.role, permission):
             raise ForbiddenError(
                 f"Missing required permission: {permission.value}",
                 code="INSUFFICIENT_PERMISSION",
             )
+
+
+@dataclass
+class PlatformAuthContext:
+    user: User
+    roles: list[str]
+    permissions: set[str]
+
+    def has_permission(self, perm: PlatformPermission) -> bool:
+        return perm.value in self.permissions
 
 
 def _extract_access_token(
@@ -83,6 +108,10 @@ def get_current_user(
     user = db.get(User, user_id)
     if not user or not user.is_active:
         raise UnauthorizedError("User account is inactive or does not exist.")
+    # Immediate access-token revocation check via per-user token_version
+    token_tv = int(payload.get("tv", 1))
+    if token_tv != int(user.token_version or 1):
+        raise UnauthorizedError("Session has been revoked. Please sign in again.", code="SESSION_REVOKED")
     return user
 
 
@@ -108,17 +137,30 @@ def get_auth_context(
                 OrganizationMember.is_active.is_(True),
             )
         ).scalar_one_or_none()
-        if not membership and not user.is_platform_admin:
-            raise ForbiddenError("You do not belong to the requested organization.", code="TENANT_ACCESS_DENIED")
+        support_session = None
+        if not membership:
+            # Never allow silent access across tenants: require active SupportAccessSession
+            support_session = get_active_support_session(
+                db, admin_user_id=user.id, organization_id=requested_org_id
+            )
+            if not support_session:
+                raise ForbiddenError(
+                    "You do not belong to the requested organization.",
+                    code="TENANT_ACCESS_DENIED",
+                )
         org = db.get(Organization, requested_org_id)
-        if not org or not org.is_active:
+        if not org:
             raise ForbiddenError("Organization is inactive or not found.", code="TENANT_NOT_FOUND")
+        if not support_session:
+            enforce_org_not_suspended(org, "disable_admin")
         set_tenant_context(db, org.id)
         return AuthContext(
             user=user,
             organization=org,
             membership=membership,
-            role=membership.role if membership else ("OWNER" if user.is_platform_admin else None),
+            role=membership.role if membership else "VIEWER",
+            is_support_access=bool(support_session),
+            support_session_id=support_session.id if support_session else None,
         )
 
     # Default: pick the user's first active membership
@@ -135,6 +177,7 @@ def get_auth_context(
 
     org = db.get(Organization, membership.organization_id)
     if org:
+        enforce_org_not_suspended(org, "disable_admin")
         set_tenant_context(db, org.id)
     return AuthContext(user=user, organization=org, membership=membership, role=membership.role)
 
@@ -148,8 +191,38 @@ def require_permission(permission: Permission):
     return _dependency
 
 
-def require_platform_admin(user: User = Depends(get_current_user)) -> User:
-    if not user.is_platform_admin:
+def get_platform_context(
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> PlatformAuthContext:
+    """Strictly resolve platform roles & permissions from DB (deny-by-default)."""
+    roles, perms = get_user_platform_roles_and_permissions(db, user)
+    if not roles:
+        raise ForbiddenError(
+            "Platform administrator privileges required.",
+            code="PLATFORM_ADMIN_REQUIRED",
+        )
+    return PlatformAuthContext(user=user, roles=roles, permissions=perms)
+
+
+def require_platform_permission(permission: PlatformPermission):
+    def _dependency(pctx: PlatformAuthContext = Depends(get_platform_context)) -> PlatformAuthContext:
+        if not pctx.has_permission(permission):
+            raise ForbiddenError(
+                f"Missing required platform permission: {permission.value}",
+                code="PLATFORM_PERMISSION_DENIED",
+            )
+        return pctx
+
+    return _dependency
+
+
+def require_platform_admin(
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> User:
+    roles, _ = get_user_platform_roles_and_permissions(db, user)
+    if not roles:
         raise ForbiddenError("Platform administrator privileges required.", code="PLATFORM_ADMIN_REQUIRED")
     return user
 
