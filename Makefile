@@ -14,27 +14,27 @@ help:
 	@echo "  make docker-down        Stop dev stack"
 
 migrate:
-	cd backend && ../.venv/bin/alembic upgrade head
+	cd backend && ../.venv/bin/python -m alembic upgrade head
 
 seed:
 	cd backend && ../.venv/bin/python -m app.core.seed
 
 backend:
-	cd backend && ../.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+	cd backend && ../.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 
 frontend:
 	cd frontend && npm run dev
 
 worker:
-	cd backend && ../.venv/bin/celery -A app.workers.celery_app:celery_app worker --loglevel=INFO
+	cd backend && ../.venv/bin/python -m celery -A app.workers.celery_app:celery_app worker --loglevel=INFO
 
 beat:
-	cd backend && ../.venv/bin/celery -A app.workers.celery_app:celery_app beat --loglevel=INFO
+	cd backend && ../.venv/bin/python -m celery -A app.workers.celery_app:celery_app beat --loglevel=INFO
 
 test: test-backend
 
 test-backend:
-	cd backend && ../.venv/bin/pytest -v
+	cd backend && ../.venv/bin/python -m pytest -v
 
 docker-up:
 	docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build -d
